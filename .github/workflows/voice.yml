@@ -6,33 +6,47 @@ on:
 jobs:
   generate-voices:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: Install voice engine
-        run: pip install edge-tts
+      - name: Install Piper
+        run: |
+          pip install piper-tts
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Download voices
+        run: |
+          mkdir -p models audio
+          cd models
+          python -m piper.download_voices ru_RU-irina-medium
+          python -m piper.download_voices ru_RU-dmitri-medium
 
       - name: Generate voices
         run: |
-          mkdir -p audio
+          voice() {
+            echo "$2" | python -m piper \
+              --model "models/$3.onnx" \
+              --output_file "audio/$1.wav"
 
-          edge-tts --voice ru-RU-DmitryNeural --pitch=+35Hz --rate=+10% --text "Привет! Меня зовут Тиша!" --write-media audio/tisha.mp3
+            ffmpeg -y -i "audio/$1.wav" \
+              -af "asetrate=22050*$4,aresample=22050,atempo=$5" \
+              "audio/$1.mp3"
 
-          edge-tts --voice ru-RU-SvetlanaNeural --pitch=+45Hz --rate=+12% --text "А я Ляля! Давайте играть!" --write-media audio/lyalya.mp3
+            rm "audio/$1.wav"
+          }
 
-          edge-tts --voice ru-RU-SvetlanaNeural --text "Дети, пора обедать!" --write-media audio/mama.mp3
-
-          edge-tts --voice ru-RU-DmitryNeural --pitch=-10Hz --text "Сегодня мы построим что-то интересное!" --write-media audio/papa.mp3
-
-          edge-tts --voice ru-RU-DmitryNeural --pitch=+20Hz --rate=-5% --text "А можно я тоже с вами?" --write-media audio/fedya.mp3
-
-          edge-tts --voice ru-RU-DmitryNeural --pitch=-35Hz --rate=-15% --text "Доброе утро, соседи!" --write-media audio/boris.mp3
-
-          edge-tts --voice ru-RU-DmitryNeural --pitch=-20Hz --rate=-20% --text "Здравствуйте, ученики! Сегодня мы узнаем много нового." --write-media audio/teacher.mp3
+          voice tisha "Привет! Меня зовут Тиша!" ru_RU-dmitri-medium 1.25 0.9
+          voice lyalya "А я Ляля! Давайте играть!" ru_RU-irina-medium 1.30 0.9
+          voice mama "Дети, пора обедать!" ru_RU-irina-medium 1.0 1.0
+          voice papa "Сегодня мы построим что-то интересное!" ru_RU-dmitri-medium 0.95 1.0
+          voice fedya "А можно я тоже с вами?" ru_RU-dmitri-medium 1.15 0.85
+          voice boris "Доброе утро, соседи!" ru_RU-dmitri-medium 0.80 1.0
+          voice teacher "Здравствуйте, ученики! Сегодня мы узнаем много нового." ru_RU-dmitri-medium 0.90 0.9
 
       - name: Save audio
         uses: actions/upload-artifact@v4
