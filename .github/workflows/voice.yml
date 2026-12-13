@@ -1,81 +1,59 @@
 name: RVKINO Voice Studio
-
 on:
   workflow_dispatch:
-
 permissions:
   contents: write
-
 jobs:
   generate-voices:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-
-      - name: Install Piper and FFmpeg
-        run: |
-          pip install piper-tts
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
-          ffmpeg -version
-
+      - run: pip install piper-tts
       - name: Download voices
         run: |
           mkdir -p models
           cd models
           python -m piper.download_voices ru_RU-irina-medium
           python -m piper.download_voices ru_RU-dmitri-medium
-
       - name: Generate episode audio
         run: |
           python - <<'PY'
-          import json,re,subprocess,pathlib,tempfile
+          import json, re, subprocess, pathlib, tempfile, wave
           from piper import PiperVoice
-          import wave
 
-          html=pathlib.Path('index.html').read_text()
-          lines=json.loads(re.search(r'<script type="application/json" id="voiceManifest">(.*?)</script>',html,re.S).group(1))
-
-          voices=[PiperVoice.load('models/ru_RU-'+v+'-medium.onnx') for v in ['dmitri','irina']]
-
-          for n,(key,(id,text,limit)) in enumerate(lines.items(),1):
-              dest=pathlib.Path('audio')/(key+'.mp3')
-              dest.parent.mkdir(parents=True,exist_ok=True)
-
+          html = pathlib.Path('index.html').read_text(encoding='utf-8')
+          match = re.search(r'<script type="application/json" id="voiceManifest">(.*?)</script>', html, re.S)
+          if not match:
+              raise SystemExit('voiceManifest is missing from index.html')
+          lines = json.loads(match.group(1))
+          voices = [
+              PiperVoice.load('models/ru_RU-dmitri-medium.onnx'),
+              PiperVoice.load('models/ru_RU-irina-medium.onnx'),
+          ]
+          # Small rate shifts distinguish characters. No atempo/time-stretch stage is used.
+          pitch = [1.10, 1.24, 1.16, 0.96, 1.04, 0.88, 0.92]
+          for key, (speaker_id, text, _timeline_limit) in lines.items():
+              speaker_id = int(speaker_id)
+              dest = pathlib.Path('audio') / (key + '.mp3')
+              dest.parent.mkdir(parents=True, exist_ok=True)
               with tempfile.TemporaryDirectory() as tmp:
-                  wav=pathlib.Path(tmp)/'line.wav'
-
-                  with wave.open(str(wav),'wb') as f:
-                      voices[int(id in (1,2))].synthesize_wav(text,f)
-
-                  with wave.open(str(wav),'rb') as f:
-                      rate=f.getframerate()
-                      duration=f.getnframes()/rate
-
-                  pitch=[1.22,1.30,1,0.95,1.12,.80,.88][id]
-                  speed=max(.5,duration/pitch/max(.2,limit-.12))
-
-                  filters=[f'asetrate={int(rate*pitch)}',f'aresample={rate}']
-
-                  while speed>2:
-                      filters.append('atempo=2')
-                      speed/=2
-
-                  filters.append(f'atempo={speed:.5f}')
-
-                  subprocess.run(['ffmpeg','-loglevel','error','-y','-i',str(wav),'-af',','.join(filters),'-b:a','48k',str(dest)],check=True)
-
-              print(f'Generated {n}/{len(lines)}: {key}',flush=True)
-
-          pathlib.Path('audio/ready.json').write_text(json.dumps({'count':len(lines)}))
+                  wav = pathlib.Path(tmp) / 'line.wav'
+                  voice_index = 1 if speaker_id in (1, 2) else 0
+                  with wave.open(str(wav), 'wb') as out:
+                      voices[voice_index].synthesize_wav(text, out)
+                  with wave.open(str(wav), 'rb') as src:
+                      sample_rate = src.getframerate()
+                  filters = [f'asetrate={int(sample_rate * pitch[speaker_id])}', f'aresample={sample_rate}']
+                  subprocess.run([
+                      'ffmpeg', '-loglevel', 'error', '-y', '-i', str(wav),
+                      '-af', ','.join(filters), '-b:a', '48k', str(dest)
+                  ], check=True)
+          pathlib.Path('audio/ready.json').write_text(json.dumps({'count': len(lines)}), encoding='utf-8')
           PY
-
       - name: Publish audio
         run: |
           git config user.name 'github-actions[bot]'
