@@ -1,36 +1,33 @@
 name: RVKINO Voice Studio
-
 on:
   workflow_dispatch:
-
+  push:
+    branches: [main]
+    paths:
+      - 'index.html'
+      - '.github/workflows/voice.yml'
 permissions:
   contents: write
-
 jobs:
   generate-voices:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-
-      - name: Install Piper and FFmpeg
+      - name: Install FFmpeg and Piper
         run: |
-          pip install piper-tts
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          ffmpeg -version
-
+          pip install piper-tts
       - name: Download voices
         run: |
           mkdir -p models
           cd models
           python -m piper.download_voices ru_RU-irina-medium
           python -m piper.download_voices ru_RU-dmitri-medium
-
       - name: Generate episode audio
         run: |
           python - <<'PY'
@@ -46,8 +43,9 @@ jobs:
               PiperVoice.load('models/ru_RU-dmitri-medium.onnx'),
               PiperVoice.load('models/ru_RU-irina-medium.onnx'),
           ]
+          # Small rate shifts distinguish characters. No atempo/time-stretch stage is used.
           pitch = [1.10, 1.24, 1.16, 0.96, 1.04, 0.88, 0.92]
-          for n, (key, (speaker_id, text, _timeline_limit)) in enumerate(lines.items(), 1):
+          for key, (speaker_id, text, _timeline_limit) in lines.items():
               speaker_id = int(speaker_id)
               dest = pathlib.Path('audio') / (key + '.mp3')
               dest.parent.mkdir(parents=True, exist_ok=True)
@@ -63,10 +61,8 @@ jobs:
                       'ffmpeg', '-loglevel', 'error', '-y', '-i', str(wav),
                       '-af', ','.join(filters), '-b:a', '48k', str(dest)
                   ], check=True)
-              print(f'Generated {n}/{len(lines)}: {key}', flush=True)
           pathlib.Path('audio/ready.json').write_text(json.dumps({'count': len(lines)}), encoding='utf-8')
           PY
-
       - name: Publish audio
         run: |
           git config user.name 'github-actions[bot]'
