@@ -12,7 +12,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install piper-tts
+            - name: Install Piper and FFmpeg
+        run: |
+          pip install piper-tts
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          ffmpeg -version
       - name: Download voices
         run: |
           mkdir -p models
