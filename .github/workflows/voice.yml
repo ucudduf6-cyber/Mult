@@ -1,0 +1,41 @@
+name: RVKINO Voice Studio
+
+on:
+  workflow_dispatch:
+
+jobs:
+  generate-voices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install voice engine
+        run: pip install edge-tts
+
+      - name: Generate voices
+        run: |
+          mkdir -p audio
+
+          edge-tts --voice ru-RU-DmitryNeural --pitch=+35Hz --rate=+10% --text "Привет! Меня зовут Тиша!" --write-media audio/tisha.mp3
+
+          edge-tts --voice ru-RU-SvetlanaNeural --pitch=+45Hz --rate=+12% --text "А я Ляля! Давайте играть!" --write-media audio/lyalya.mp3
+
+          edge-tts --voice ru-RU-SvetlanaNeural --text "Дети, пора обедать!" --write-media audio/mama.mp3
+
+          edge-tts --voice ru-RU-DmitryNeural --pitch=-10Hz --text "Сегодня мы построим что-то интересное!" --write-media audio/papa.mp3
+
+          edge-tts --voice ru-RU-DmitryNeural --pitch=+20Hz --rate=-5% --text "А можно я тоже с вами?" --write-media audio/fedya.mp3
+
+          edge-tts --voice ru-RU-DmitryNeural --pitch=-35Hz --rate=-15% --text "Доброе утро, соседи!" --write-media audio/boris.mp3
+
+          edge-tts --voice ru-RU-DmitryNeural --pitch=-20Hz --rate=-20% --text "Здравствуйте, ученики! Сегодня мы узнаем много нового." --write-media audio/teacher.mp3
+
+      - name: Save audio
+        uses: actions/upload-artifact@v4
+        with:
+          name: RVKINO-Voices
+          path: audio/
