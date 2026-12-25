@@ -1,13 +1,25 @@
 name: RVKINO Voice Studio
+
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
       - 'index.html'
+      - 'scripts/generate_voice.py'
+      - 'audio/**'
       - '.github/workflows/voice.yml'
+      - 'rvkino_studio.html'
+
 permissions:
-  contents: write
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: rvkino-pages
+  cancel-in-progress: false
+
 jobs:
   generate-voices:
     runs-on: ubuntu-latest
@@ -17,56 +29,37 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install FFmpeg and Piper
+      - name: Install Piper and FFmpeg
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          pip install piper-tts
+          python -m pip install piper-tts==1.9.2
       - name: Download voices
         run: |
           mkdir -p models
           cd models
-          python -m piper.download_voices ru_RU-irina-medium
-          python -m piper.download_voices ru_RU-dmitri-medium
+          python -m piper.download_voices ru_RU-irina-medium ru_RU-dmitri-medium
       - name: Generate episode audio
+        run: python scripts/generate_voice.py
+      - name: Prepare website
         run: |
-          python - <<'PY'
-          import json, re, subprocess, pathlib, tempfile, wave
-          from piper import PiperVoice
+          mkdir -p _site/audio
+          cp index.html _site/
+          if [ -f rvkino_studio.html ]; then cp rvkino_studio.html _site/; fi
+          cp -R audio/v59 _site/audio/
+          cp audio/ready.json _site/audio/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
 
-          html = pathlib.Path('index.html').read_text(encoding='utf-8')
-          match = re.search(r'<script type="application/json" id="voiceManifest">(.*?)</script>', html, re.S)
-          if not match:
-              raise SystemExit('voiceManifest is missing from index.html')
-          lines = json.loads(match.group(1))
-          voices = [
-              PiperVoice.load('models/ru_RU-dmitri-medium.onnx'),
-              PiperVoice.load('models/ru_RU-irina-medium.onnx'),
-          ]
-          # Small rate shifts distinguish characters. No atempo/time-stretch stage is used.
-          pitch = [1.10, 1.24, 1.16, 0.96, 1.04, 0.88, 0.92]
-          for key, (speaker_id, text, _timeline_limit) in lines.items():
-              speaker_id = int(speaker_id)
-              dest = pathlib.Path('audio') / (key + '.mp3')
-              dest.parent.mkdir(parents=True, exist_ok=True)
-              with tempfile.TemporaryDirectory() as tmp:
-                  wav = pathlib.Path(tmp) / 'line.wav'
-                  voice_index = 1 if speaker_id in (1, 2) else 0
-                  with wave.open(str(wav), 'wb') as out:
-                      voices[voice_index].synthesize_wav(text, out)
-                  with wave.open(str(wav), 'rb') as src:
-                      sample_rate = src.getframerate()
-                  filters = [f'asetrate={int(sample_rate * pitch[speaker_id])}', f'aresample={sample_rate}']
-                  subprocess.run([
-                      'ffmpeg', '-loglevel', 'error', '-y', '-i', str(wav),
-                      '-af', ','.join(filters), '-b:a', '48k', str(dest)
-                  ], check=True)
-          pathlib.Path('audio/ready.json').write_text(json.dumps({'count': len(lines)}), encoding='utf-8')
-          PY
-      - name: Publish audio
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add audio
-          git commit -m 'Generate episode audio' || exit 0
-          git push origin HEAD:main
+  deploy:
+    needs: generate-voices
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy website
+        id: deployment
+        uses: actions/deploy-pages@v4
