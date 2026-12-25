@@ -24,31 +24,175 @@ jobs:
   generate-voices:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+
       - name: Install Piper and FFmpeg
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
           python -m pip install piper-tts==1.9.2
+
       - name: Download voices
         run: |
           mkdir -p models
           cd models
           python -m piper.download_voices ru_RU-irina-medium ru_RU-dmitri-medium
+
       - name: Generate episode audio
-        run: python scripts/generate_voice.py
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import pathlib
+          import re
+          import subprocess
+          import tempfile
+          import wave
+
+          from piper import PiperVoice
+
+          root = pathlib.Path('.')
+          html = (root / 'index.html').read_text(encoding='utf-8')
+
+          match = re.search(
+              r'<script type="application/json" id="voiceManifest">(.*?)</script>',
+              html,
+              re.S
+          )
+
+          if not match:
+              raise SystemExit('voiceManifest is missing')
+
+          lines = json.loads(match.group(1))
+          cache_path = root / 'audio/voice-manifest-sha256.json'
+
+          cache = (
+              json.loads(cache_path.read_text())
+              if cache_path.exists() else {}
+          )
+
+          hashes = {
+              key: hashlib.sha256(
+                  json.dumps(
+                      [speaker, text],
+                      ensure_ascii=False
+                  ).encode()
+              ).hexdigest()
+              for key, (speaker, text, _) in lines.items()
+          }
+
+          todo = [
+              key for key in lines
+              if cache.get(key) != hashes[key]
+              or not (root / 'audio' / (key + '.mp3')).exists()
+          ]
+
+          print(
+              f'Generating {len(todo)} of {len(lines)} lines',
+              flush=True
+          )
+
+          if todo:
+              voices = [
+                  PiperVoice.load(
+                      'models/ru_RU-dmitri-medium.onnx'
+                  ),
+                  PiperVoice.load(
+                      'models/ru_RU-irina-medium.onnx'
+                  )
+              ]
+
+              pitch = [
+                  1.10, 1.24, 1.16,
+                  0.96, 1.04, 0.88, 0.92
+              ]
+
+              with tempfile.TemporaryDirectory() as tmp:
+                  wav = pathlib.Path(tmp) / 'line.wav'
+
+                  for key in todo:
+                      speaker, text, limit = lines[key]
+
+                      dest = root / 'audio' / (key + '.mp3')
+                      dest.parent.mkdir(
+                          parents=True,
+                          exist_ok=True
+                      )
+
+                      with wave.open(str(wav), 'wb') as out:
+                          voice = voices[
+                              1 if speaker in (1, 2) else 0
+                          ]
+                          voice.synthesize_wav(text, out)
+
+                      with wave.open(str(wav), 'rb') as src:
+                          rate = src.getframerate()
+                          seconds = src.getnframes() / rate
+
+                      shifted_rate = int(rate * pitch[speaker])
+
+                      filters = [
+                          f'asetrate={shifted_rate}',
+                          f'aresample={rate}'
+                      ]
+
+                      tempo = (
+                          seconds * rate / shifted_rate
+                      ) / max(0.5, float(limit) - 0.15)
+
+                      while tempo > 2:
+                          filters.append('atempo=2')
+                          tempo /= 2
+
+                      if tempo > 1:
+                          filters.append(f'atempo={tempo:.5f}')
+
+                      subprocess.run([
+                          'ffmpeg',
+                          '-loglevel', 'error',
+                          '-y',
+                          '-i', str(wav),
+                          '-af', ','.join(filters),
+                          '-b:a', '48k',
+                          str(dest)
+                      ], check=True)
+
+          cache_path.parent.mkdir(
+              parents=True,
+              exist_ok=True
+          )
+
+          cache_path.write_text(
+              json.dumps(hashes, ensure_ascii=False),
+              encoding='utf-8'
+          )
+
+          (root / 'audio/ready.json').write_text(
+              json.dumps({'count': len(lines)}),
+              encoding='utf-8'
+          )
+          PY
+
       - name: Prepare website
         run: |
           mkdir -p _site/audio
           cp index.html _site/
-          if [ -f rvkino_studio.html ]; then cp rvkino_studio.html _site/; fi
+
+          if [ -f rvkino_studio.html ]; then
+            cp rvkino_studio.html _site/
+          fi
+
           cp -R audio/v59 _site/audio/
           cp audio/ready.json _site/audio/
+
       - uses: actions/configure-pages@v5
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
@@ -56,9 +200,11 @@ jobs:
   deploy:
     needs: generate-voices
     runs-on: ubuntu-latest
+
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+
     steps:
       - name: Deploy website
         id: deployment
