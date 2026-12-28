@@ -2,7 +2,7 @@
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#172d31">
-<title>Ушки на макушке · 62</title>
+<title>Ушки на макушке · 63</title>
 <style>
 :root{color-scheme:dark;--bg:#14282c;--panel:#20383b;--line:#355155;--muted:#a9c5c3;--accent:#a9dec1;--ink:#172e31;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 0,#29484a,var(--bg) 60%);color:#f5f3e8}
@@ -21,7 +21,7 @@ input[type=range]{accent-color:var(--accent)}#seek{display:block;width:100%;marg
 </style>
 </head><body>
 <main>
-<header><div class="brand"><span class="mark">У</span><div><h1>Ушки на макушке</h1><p>Студия мультсериала · версия 62</p></div></div><span class="badge">8 серий</span></header>
+<header><div class="brand"><span class="mark">У</span><div><h1>Ушки на макушке</h1><p>Студия мультсериала · версия 63</p></div></div><span class="badge">8 серий</span></header>
 <section class="screen" aria-label="Просмотр мультсериала"><canvas id="screen" width="1280" height="720"></canvas></section>
 <section class="panel">
 <div class="toprow"><label class="episode">Серия <select id="episode"></select></label><span id="clock" class="clock">0:00 / 0:00</span></div>
@@ -735,6 +735,7 @@ root.USHKI_SCORE={tick,scores};
 'use strict';
 const clamp=x=>Math.max(0,Math.min(1,x)), smooth=x=>{x=clamp(x);return x*x*(3-2*x)};
 const mix=(a,b,p)=>a+(b-a)*p;
+const recapKeys=['0/30','1/18','2/97','3/32','4/100','5/7','6/48','7/115'];
 const sizes=[1,.90,1.04,1.13,.91,1.17,1.08];
 function perspective(y){return Math.max(.80,Math.min(1.05,.88+(y-575)*.003))}
 function actorSize(id,y){return sizes[id]*perspective(y)}
@@ -754,12 +755,16 @@ function compile(ep,boards=root.USHKI_BOARDS,clips=root.USHKI_CLIPS){
   let mode=({0:'mystery',1:'play',2:'calm',3:'mystery',4:'play',5:'calm',6:'calm',7:'mystery'})[ep];
   score.push({start,end:t,mode});scenes.push({...s,entries,start,end:t});
  }
- score.push({start:t,end:t+5.5,mode:'end'});t+=5.5;
+ // A familiar character recalls the discovery aloud. Reuse its recorded voice.
+ let recap=clips[recapKeys[ep]],outStart=t;
+ if(recap){let duration=Math.max(7.5,recap.dur+3.1);speech.push({clip:recap,index:recapKeys[ep],start:t,end:t+duration,duration,opt:{},recap:true});}
+ let endDuration=Math.max(7.5,(recap?.dur||0)+3.1);
+ score.push({start:outStart,end:outStart+endDuration,mode:'end'});t+=endDuration;
  return {ep,title:boards[ep].title,lesson:boards[ep].lesson,scenes,speech,score,duration:t};
 }
 function at(plan,t){
  if(t<5.5)return {intro:true,t};
- if(t>=plan.duration-5.5)return {outro:true,t};
+ if(t>=plan.speech.at(-1).start)return {outro:true,t,elapsed:t-plan.speech.at(-1).start,recap:plan.speech.at(-1)};
  let s=plan.scenes.find(q=>t<q.end)||plan.scenes.at(-1);
  let item=s.entries.find(q=>t>=q.start&&t<q.end);
  if(!item)item=t<s.entries[0].start?s.entries[0]:s.entries.at(-1);
@@ -858,21 +863,61 @@ function render(g,plan,t,w=1280,h=720,view={}){
   g.translate(640,360);g.scale(extra,extra);g.translate(-640-shift,-360);
  }
  if(frame.intro||frame.outro){
-  art.background(g,'yard',t);
-  let p=frame.intro?smooth(t/2.7):1;
-  for(let id of [3,0,1,4]){let n=[0,1,3,4].indexOf(id),x=mix(n%2?-110:1390,[330,530,780,970][n],p);
-   art.actor(g,{id,x,y:622+(n%2)*8,t,face:n%2?1:-1,scale:.94,walk:p<1?.75:0,phase:t*12,look:[640,470],gesture:0});}
-  if(frame.intro)title(g,plan.title,'Серия '+(plan.ep+1),smooth((t-.8)/.8));
-  else{
-   g.save();g.fillStyle='#203f3ce8';g.beginPath();g.roundRect(75,84,1130,208,24);g.fill();
-   g.textAlign='center';g.textBaseline='middle';g.fillStyle='#fff0cb';
-   g.font='800 42px system-ui, sans-serif';g.fillText('Чему мы научились',640,131);
-   g.font='600 30px system-ui, sans-serif';let lines=[],line='';
-   for(let word of (plan.lesson||'').split(' ')){
-    let next=line?line+' '+word:word;if(line&&g.measureText(next).width>1000){lines.push(line);line=word}else line=next;
+  // One continuous world: the camera tilts up from the yard into the same sky.
+  let local=frame.intro?t:frame.elapsed, span=frame.intro?5.5:plan.duration-plan.speech.at(-1).start;
+  let lift=frame.outro?Math.max(1.65,(frame.recap?.clip.dur||0)+.25):1.65;
+  let rise=smooth((local-lift)/(span-lift)),shift=rise*790;
+  let sky=g.createLinearGradient(0,0,0,720);
+  sky.addColorStop(0,'#83c8e7');sky.addColorStop(.64,'#83c8e7');sky.addColorStop(1,'#d7ecdf');
+  g.fillStyle=sky;g.fillRect(0,0,1280,720);
+  // Sky is painted continuously behind the moving landscape, with no horizontal seam.
+  g.save();g.translate(0,shift);
+  if(shift<720){
+   g.save();g.beginPath();g.rect(0,0,1280,720);g.clip();art.background(g,'yard',t);
+   let recap=frame.outro?frame.recap?.clip:null;
+   let cast=[3,0,1,4],recapId=frame.outro?frame.recap?.clip.speaker:null;
+   if(recapId!=null&&!cast.includes(recapId))cast[0]=recapId;
+   for(let id of cast){
+    let n=cast.indexOf(id),p=frame.intro?smooth(local/1.5):1;
+    let x=mix(n%2?-110:1390,[330,530,780,970][n],p),speaking=recap?.speaker===id;
+    let sec=local-.12,vol=speaking?mouth(recap,sec):0;
+    art.actor(g,{id,x,y:622+(n%2)*8,t,face:n%2?1:-1,scale:.94,
+     walk:p<1?.75:0,phase:t*12,look:[640,470],mouth:vol,gesture:speaking&&vol>0?.5:0});
    }
-   if(line)lines.push(line);
-   lines.forEach((s,i)=>g.fillText(s,640,199+(i-(lines.length-1)/2)*38));g.restore();
+   g.restore();
+  }
+  g.restore();
+  // Clouds share the sky coordinates throughout the tilt.
+  function puff(x,y,k){
+   g.save();g.translate(x,y);g.scale(k,k);g.beginPath();
+   g.moveTo(-78,10);g.bezierCurveTo(-95,-12,-64,-27,-46,-22);
+   g.bezierCurveTo(-42,-53,-5,-54,11,-31);g.bezierCurveTo(35,-48,59,-31,62,-13);
+   g.bezierCurveTo(88,-15,94,5,80,15);g.quadraticCurveTo(0,29,-78,10);
+   g.fillStyle='#fff7e7';g.fill();g.restore();
+  }
+  if(rise>0){
+   for(let [x,y,k] of [[150,-480,.85],[690,-570,1.25],[1110,-390,.74],[390,-220,.55]]){
+    puff(x+Math.sin(t*.3+x)*8,y+shift,k);
+   }
+  }
+  if(frame.intro){
+   let a=smooth((local-2.7)/1.1);
+   if(a>0){
+    g.save();g.globalAlpha=a;g.textAlign='center';g.textBaseline='middle';g.lineJoin='round';
+    g.font='800 79px system-ui, sans-serif';
+    let letters=Array.from('Ушки на макушке'),widths=letters.map(c=>g.measureText(c).width),x=640-widths.reduce((a,b)=>a+b,0)/2;
+    letters.forEach((c,i)=>{
+     let wave=Math.sin(local*2.7-i*.53)*3.2;
+     g.save();g.translate(x+widths[i]/2,255+18*(1-a)+wave);
+     g.rotate(Math.sin(local*2.7-i*.53)*.018);
+     g.lineWidth=14;g.strokeStyle='#fff0ce';g.strokeText(c,0,0);
+     g.fillStyle='#be654d';g.fillText(c,0,0);g.restore();x+=widths[i];
+    });g.restore();
+   }
+  }else if(rise>.65){
+   let a=smooth((rise-.65)/.35);g.save();g.globalAlpha=a;g.translate(640,280+15*(1-a));
+   g.textAlign='center';g.textBaseline='middle';g.font='800 74px system-ui, sans-serif';
+   g.lineWidth=12;g.lineJoin='round';g.strokeStyle='#fff0ce';g.strokeText('Конец',0,0);g.fillStyle='#be654d';g.fillText('Конец',0,0);g.restore();
   }
   g.restore();return;
  }
@@ -1101,15 +1146,15 @@ async function deliver(blob,name){
 }
 async function save(){
  if(!lastBlob?.size)return;
- let ext=lastBlob.type.includes('mp4')?'mp4':'webm';await deliver(lastBlob,'ushki-62-'+(ep+1)+'.'+ext);
+ let ext=lastBlob.type.includes('mp4')?'mp4':'webm';await deliver(lastBlob,'ushki-63-'+(ep+1)+'.'+ext);
 }
 boards.forEach((b,i)=>{let o=document.createElement('option');o.value=i;o.textContent=(i+1)+'. '+b.title;$('episode').append(o)});
 $('play').onclick=()=>playing?pause():begin();
 $('restart').onclick=()=>jump(0);$('episode').onchange=e=>selectEpisode(+e.target.value);
 $('back').onclick=()=>jump(timeNow()-10);
 $('forward').onclick=()=>jump(timeNow()+10);
-$('credits').onclick=()=>jump(plans[ep].duration-5.5);
-$('frame').onclick=()=>canvas.toBlob(blob=>{if(blob)deliver(blob,'ushki-62-'+(ep+1)+'-frame.png');else message('Не удалось сохранить кадр.')},'image/png');
+$('credits').onclick=()=>jump(plans[ep].speech.at(-1).start);
+$('frame').onclick=()=>canvas.toBlob(blob=>{if(blob)deliver(blob,'ushki-63-'+(ep+1)+'-frame.png');else message('Не удалось сохранить кадр.')},'image/png');
 for(let id of ['zoom','pan'])$(id).oninput=()=>paint();
 $('seek').oninput=e=>jump(+e.target.value);
 $('record').onclick=startRecording;$('stop').onclick=endRecording;$('save').onclick=save;

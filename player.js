@@ -169,15 +169,15 @@ async function deliver(blob,name){
 }
 async function save(){
  if(!lastBlob?.size)return;
- let ext=lastBlob.type.includes('mp4')?'mp4':'webm';await deliver(lastBlob,'ushki-62-'+(ep+1)+'.'+ext);
+ let ext=lastBlob.type.includes('mp4')?'mp4':'webm';await deliver(lastBlob,'ushki-63-'+(ep+1)+'.'+ext);
 }
 boards.forEach((b,i)=>{let o=document.createElement('option');o.value=i;o.textContent=(i+1)+'. '+b.title;$('episode').append(o)});
 $('play').onclick=()=>playing?pause():begin();
 $('restart').onclick=()=>jump(0);$('episode').onchange=e=>selectEpisode(+e.target.value);
 $('back').onclick=()=>jump(timeNow()-10);
 $('forward').onclick=()=>jump(timeNow()+10);
-$('credits').onclick=()=>jump(plans[ep].duration-5.5);
-$('frame').onclick=()=>canvas.toBlob(blob=>{if(blob)deliver(blob,'ushki-62-'+(ep+1)+'-frame.png');else message('Не удалось сохранить кадр.')},'image/png');
+$('credits').onclick=()=>jump(plans[ep].speech.at(-1).start);
+$('frame').onclick=()=>canvas.toBlob(blob=>{if(blob)deliver(blob,'ushki-63-'+(ep+1)+'-frame.png');else message('Не удалось сохранить кадр.')},'image/png');
 for(let id of ['zoom','pan'])$(id).oninput=()=>paint();
 $('seek').oninput=e=>jump(+e.target.value);
 $('record').onclick=startRecording;$('stop').onclick=endRecording;$('save').onclick=save;
