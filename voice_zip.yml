@@ -1,0 +1,49 @@
+name: Публикация Ушек из ZIP
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'ushki_v63.zip'
+      - '.github/workflows/voice.yml'
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: ushki-pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Распаковка
+        run: |
+          test -f ushki_v63.zip || { echo "Нет ushki_v63.zip в корне"; exit 1; }
+          mkdir unpacked
+          unzip -q ushki_v63.zip -d unpacked
+          test -f unpacked/index.html
+      - name: Проверка и подготовка сайта
+        run: |
+          cd unpacked
+          node scripts/validate.cjs
+          node scripts/test-player.cjs
+          mkdir -p ../_site
+          cp index.html style.css boards.js clips.js art.js score.js director.js player.js ../_site/
+          cp -R audio ../_site/
+          touch ../_site/.nojekyll
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Публикация
+        id: deployment
+        uses: actions/deploy-pages@v4
